@@ -1,0 +1,73 @@
+#!/bin/bash
+# vcf_to_beagle_pl.sh
+# Convert a VCF with FORMAT PL to a BEAGLE genotype-likelihoods file (.BEAGLE.PL)
+# Usage: bash vcf_to_beagle_pl.sh [VCF] [OUT_PREFIX]
+#   defaults: peromyscus_clean.vcf  peromyscus_clean
+
+set -euo pipefail
+
+VCF="${1:-peromyscus_clean.vcf}"
+OUT="${2:-peromyscus_clean}"
+
+if [[ ! -f "$VCF" ]]; then
+  echo "ERROR: VCF not found: $VCF" >&2
+  exit 1
+fi
+
+# ---- sanity: FORMAT must contain PL ----
+FMT=$(grep -v '^#' "$VCF" | head -1 | cut -f9)
+if [[ "$FMT" != *"PL"* ]]; then
+  echo "ERROR: FORMAT does not contain PL (got: $FMT)" >&2
+  echo "       If the VCF has GL instead, use --BEAGLE-GL in this script." >&2
+  exit 1
+fi
+echo "FORMAT detected: $FMT"
+
+# ---- contigs from header ----
+CHROMS=$(grep '^##contig' "$VCF" | sed -E 's/.*ID=([^,>]+).*/\1/')
+NCONTIG=$(echo "$CHROMS" | wc -l)
+echo "Contigs: $NCONTIG"
+
+WORKDIR=$(mktemp -d)
+echo "Working dir: $WORKDIR"
+
+# ---- per-chromosome conversion ----
+for CHR in $CHROMS; do
+  echo ">>> $CHR"
+  vcftools --vcf "$VCF" --chr "$CHR" --BEAGLE-PL \
+           --out "$WORKDIR/tmp.${CHR}" 2>> "$WORKDIR/vcftools.log"
+done
+
+# ---- collect: exactly one header, then all data lines ----
+FIRST=$(ls "$WORKDIR"/tmp.*.BEAGLE.PL | head -1)
+
+{
+  head -1 "$FIRST"                              # single header
+  for f in "$WORKDIR"/tmp.*.BEAGLE.PL; do
+    grep -v '^marker' "$f"                      # data only
+  done
+} > "${OUT}.all.BEAGLE.PL"
+
+# ---- verify ----
+NHEAD=$(grep -c '^marker' "${OUT}.all.BEAGLE.PL")
+NLINES=$(wc -l < "${OUT}.all.BEAGLE.PL")
+NFIELD=$(head -1 "${OUT}.all.BEAGLE.PL" | awk -F'\t' '{print NF}')
+BADFIELD=$(awk -F'\t' -v nf="$NFIELD" 'NF!=nf{b++}END{print b+0}' "${OUT}.all.BEAGLE.PL")
+DUP=$(cut -f1 "${OUT}.all.BEAGLE.PL" | tail -n +2 | sort | uniq -d | wc -l)
+
+echo "=================================================="
+echo "Output: ${OUT}.all.BEAGLE.PL"
+echo "  lines           : $NLINES"
+echo "  header lines    : $NHEAD   (must be 1)"
+echo "  fields per line : $NFIELD"
+echo "  bad-field lines : $BADFIELD (must be 0)"
+echo "  duplicate markers: $DUP    (must be 0)"
+echo "=================================================="
+
+if [[ "$NHEAD" -ne 1 || "$BADFIELD" -ne 0 || "$DUP" -ne 0 ]]; then
+  echo "WARNING: verification failed — inspect ${OUT}.all.BEAGLE.PL" >&2
+  exit 2
+fi
+
+rm -rf "$WORKDIR"
+echo "Done. Intermediates cleaned up."
