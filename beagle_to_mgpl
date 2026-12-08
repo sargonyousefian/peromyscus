@@ -1,0 +1,38 @@
+cd /home/sydt/scratch/final_figures
+
+awk -F'\t' '
+  NR==1 {
+    # BEAGLE header: marker alleleA alleleB s1 s1 s1 s2 s2 s2 ...
+    n = (NF - 3) / 3
+    # sample names are every 3rd starting at column 4
+    printf "%d %d\n", n, 0      # placeholder, n_loci filled at END
+    for (i=4; i<=NF; i+=3) printf "%s%s", $i, (i+3<=NF ? " " : "\n")
+    next
+  }
+  {
+    # data: marker_id then all likelihood values (drop alleleA, alleleB)
+    printf "%s", $1
+    for (i=4; i<=NF; i++) printf " %s", $i
+    printf "\n"
+    nloc++
+  }
+  END {
+    # rewrite line 1 with correct n_loci
+    # (can'\''t easily patch line 1 in awk; do it in a second pass)
+  }
+' peromyscus_clean.all.BEAGLE.PL > /tmp/mpgl_body.txt
+
+# count loci and fix header
+NLOCI=$(awk 'NR>2' /tmp/mpgl_body.txt | wc -l)
+NSAMP=$(head -1 /tmp/mpgl_body.txt | awk '{print $1}')
+
+{
+  echo "$NSAMP $NLOCI"
+  tail -n +2 /tmp/mpgl_body.txt
+} > peromyscus_clean_clean.mpgl
+
+# verify
+head -1 peromyscus_clean_clean.mpgl
+sed -n '3p' peromyscus_clean_clean.mpgl | awk '{print NF}'
+awk 'NR>2{print NF}' peromyscus_clean_clean.mpgl | sort -u
+awk 'NR>2{for(i=2;i<=NF;i++){v=$i+0; if(v<0)neg++; if(v>1)over++}} END{print "neg="neg+0", over1="over+0}' peromyscus_clean_clean.mpgl
